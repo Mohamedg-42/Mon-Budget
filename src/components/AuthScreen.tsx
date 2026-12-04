@@ -19,6 +19,12 @@ function formatAuthError(err: unknown): string {
   if (msg.includes('auth/popup-closed-by-user')) {
     return 'Fenêtre de connexion Google fermée avant la fin.';
   }
+  if (msg.includes('auth/popup-blocked')) {
+    return 'Fenêtre popup bloquée par le navigateur. Redirection automatique en cours...';
+  }
+  if (msg.includes('auth/unauthorized-domain')) {
+    return "Ce domaine n'est pas encore autorisé dans Firebase (Authentication → Paramètres → Domaines autorisés).";
+  }
   if (msg.includes('auth/operation-not-allowed')) {
     return "Cette méthode de connexion n'est pas encore activée dans votre console Firebase.";
   }
