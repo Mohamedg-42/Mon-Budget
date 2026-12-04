@@ -7,7 +7,19 @@ export interface AppSettings {
   currency: CurrencyCode;
   customCategories: string[];
   activePeriodId: string;
+  notificationsEnabled?: boolean;
   updatedAt: string;
+}
+
+export type AppNotificationType = 'info' | 'success' | 'warning' | 'danger';
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: AppNotificationType;
+  createdAt: string;
+  read: boolean;
 }
 
 export interface BudgetPeriod {

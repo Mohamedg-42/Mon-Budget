@@ -9,10 +9,13 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '../services/firebase';
 import { budgetRepository, createDefaultState } from '../services/repository';
+import { sendBrowserNotification } from '../services/notifications';
 import { DEFAULT_CATEGORIES } from '../constants/categories';
-import { computePeriodSummary } from '../utils/calculations';
+import { computePeriodSummary, formatMoney } from '../utils/calculations';
 import type {
   AppDataSnapshot,
+  AppNotification,
+  AppNotificationType,
   AppSettings,
   BudgetPeriod,
   Expense,
@@ -37,6 +40,11 @@ interface BudgetContextValue {
   summary: PeriodSummary;
   toast: string | null;
   showToast: (msg: string) => void;
+  notifications: AppNotification[];
+  unreadNotificationsCount: number;
+  pushNotification: (title: string, message: string, type?: AppNotificationType) => void;
+  markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
   // Auth
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -84,6 +92,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [savingsMovements, setSavingsMovements] = useState<SavingsMovement[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
   const storageMode: StorageMode = isFirebaseConfigured ? 'firebase' : 'local';
   const uid = isFirebaseConfigured ? user?.uid ?? null : null;
@@ -91,6 +100,37 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  const pushNotification = useCallback(
+    (title: string, message: string, type: AppNotificationType = 'info') => {
+      const entry: AppNotification = {
+        id: generateId('notif'),
+        title,
+        message,
+        type,
+        createdAt: new Date().toISOString(),
+        read: false,
+      };
+      setNotifications((prev) => [entry, ...prev].slice(0, 30));
+      if (settings.notificationsEnabled) {
+        sendBrowserNotification(title, message);
+      }
+    },
+    [settings.notificationsEnabled]
+  );
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    setNotifications([]);
+  }, []);
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -255,11 +295,50 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         createdAt: nowISO,
         updatedAt: nowISO,
       };
+      const nextPeriodExpenses = [newExpense, ...periodExpenses];
+      const nextSummary = computePeriodSummary(
+        activePeriod.budgetTotal,
+        activePeriod.savingsGoal,
+        nextPeriodExpenses,
+        periodSavings
+      );
+
       setExpenses((prev) => [newExpense, ...prev]);
       await budgetRepository.saveExpense(uid, newExpense);
       showToast('Dépense enregistrée');
+
+      if (nextSummary.isOverBudget) {
+        pushNotification(
+          'Budget dépassé',
+          `Après « ${newExpense.name} » (${formatMoney(newExpense.amount, settings.currency)}), votre solde est négatif de ${formatMoney(nextSummary.overBudgetAmount, settings.currency)}.`,
+          'danger'
+        );
+      } else if (activePeriod.budgetTotal > 0 && nextSummary.usedPct >= 80 && summary.usedPct < 80) {
+        pushNotification(
+          'Seuil de 80 % atteint',
+          `Vous avez utilisé ${Math.round(nextSummary.usedPct)} % de votre budget. Solde restant : ${formatMoney(nextSummary.availableBalance, settings.currency)}.`,
+          'warning'
+        );
+      } else {
+        pushNotification(
+          'Dépense enregistrée',
+          `${newExpense.name} (-${formatMoney(newExpense.amount, settings.currency)}) · Solde restant : ${formatMoney(nextSummary.availableBalance, settings.currency)}.`,
+          'info'
+        );
+      }
     },
-    [activePeriod.id, showToast, uid]
+    [
+      activePeriod.budgetTotal,
+      activePeriod.id,
+      activePeriod.savingsGoal,
+      periodExpenses,
+      periodSavings,
+      pushNotification,
+      settings.currency,
+      showToast,
+      summary.usedPct,
+      uid,
+    ]
   );
 
   const updateExpense = useCallback(
@@ -302,13 +381,52 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       };
       setSavingsMovements((prev) => [movement, ...prev]);
       await budgetRepository.saveSavingsMovement(uid, movement);
+
+      const nextSavings = [movement, ...periodSavings];
+      const nextSummary = computePeriodSummary(
+        activePeriod.budgetTotal,
+        activePeriod.savingsGoal,
+        periodExpenses,
+        nextSavings
+      );
+
       showToast(
         input.type === 'deposit'
           ? "Versement ajouté à l'épargne"
           : 'Retrait effectué · Solde disponible actualisé'
       );
+
+      if (
+        input.type === 'deposit' &&
+        activePeriod.savingsGoal > 0 &&
+        nextSummary.currentSavings >= activePeriod.savingsGoal &&
+        summary.currentSavings < activePeriod.savingsGoal
+      ) {
+        pushNotification(
+          "Objectif d'épargne atteint",
+          `Votre épargne a atteint ${formatMoney(nextSummary.currentSavings, settings.currency)} sur un objectif de ${formatMoney(activePeriod.savingsGoal, settings.currency)}.`,
+          'success'
+        );
+      } else {
+        pushNotification(
+          input.type === 'deposit' ? 'Versement épargne' : 'Retrait épargne',
+          `${input.type === 'deposit' ? '+' : '-'}${formatMoney(input.amount, settings.currency)} · Épargne actuelle : ${formatMoney(nextSummary.currentSavings, settings.currency)}.`,
+          input.type === 'deposit' ? 'success' : 'info'
+        );
+      }
     },
-    [activePeriod.id, showToast, summary.currentSavings, uid]
+    [
+      activePeriod.budgetTotal,
+      activePeriod.id,
+      activePeriod.savingsGoal,
+      periodExpenses,
+      periodSavings,
+      pushNotification,
+      settings.currency,
+      showToast,
+      summary.currentSavings,
+      uid,
+    ]
   );
 
   const deleteSavingsMovement = useCallback(
@@ -392,6 +510,11 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     summary,
     toast,
     showToast,
+    notifications,
+    unreadNotificationsCount,
+    pushNotification,
+    markAllNotificationsRead,
+    clearNotifications,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Bell,
   Cloud,
   HardDrive,
   LayoutGrid,
@@ -18,6 +19,7 @@ import { ExpenseSheet } from './components/ExpenseSheet';
 import { ExpenseDetailSheet } from './components/ExpenseDetailSheet';
 import { SavingsSheet } from './components/SavingsSheet';
 import { PeriodBudgetSheet } from './components/PeriodBudgetSheet';
+import { NotificationsSheet } from './components/NotificationsSheet';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { formatMoney } from './utils/calculations';
 import type { Expense, SavingsMovement, SavingsMovementType } from './types/budget';
@@ -35,6 +37,8 @@ function AppShell() {
     activePeriod,
     summary,
     toast,
+    unreadNotificationsCount,
+    logout,
     deleteExpense,
     deleteSavingsMovement,
   } = useBudget();
@@ -48,10 +52,12 @@ function AppShell() {
     type: 'deposit',
   });
   const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
-  // Confirmations de suppression
+  // Confirmations
   const [deletingExpense, setDeletingExpense] = useState<Expense | null>(null);
   const [deletingMovement, setDeletingMovement] = useState<SavingsMovement | null>(null);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
   useEffect(() => {
@@ -103,22 +109,48 @@ function AppShell() {
     }
   };
 
+  const handleConfirmLogout = async () => {
+    setActionBusy(true);
+    try {
+      await logout();
+      setConfirmLogoutOpen(false);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col lg:flex-row" style={{ background: 'var(--bg-page)' }}>
       {/* SIDEBAR FIXE ORDINATEUR */}
       <aside className="hidden lg:flex lg:flex-col lg:justify-between lg:w-[244px] lg:shrink-0 bg-white border-r border-stone-200 p-4 sticky top-0 h-screen">
         <div>
-          {/* Marque */}
-          <div className="flex items-center gap-2.5 px-2 pt-1 pb-5 border-b border-stone-100">
-            <div className="w-7 h-7 rounded-lg bg-stone-900 text-white flex items-center justify-center">
-              <Wallet size={15} strokeWidth={1.9} />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold tracking-tight text-stone-900 truncate">
-                {settings.appName}
+          {/* Marque + Cloche notifications */}
+          <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-5 border-b border-stone-100">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-stone-900 text-white flex items-center justify-center shrink-0">
+                <Wallet size={15} strokeWidth={1.9} />
               </div>
-              <div className="text-[11px] text-stone-500">Gestion personnelle</div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold tracking-tight text-stone-900 truncate">
+                  {settings.appName}
+                </div>
+                <div className="text-[11px] text-stone-500">Gestion personnelle</div>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setNotificationsOpen(true)}
+              aria-label="Notifications"
+              className="relative w-8 h-8 rounded-lg flex items-center justify-center text-stone-600 hover:text-stone-900 hover:bg-stone-100 bg-transparent border-0 cursor-pointer shrink-0"
+            >
+              <Bell size={16} strokeWidth={1.8} />
+              {unreadNotificationsCount > 0 && (
+                <span
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
+                  style={{ background: '#991B1B' }}
+                />
+              )}
+            </button>
           </div>
 
           {/* Navigation */}
@@ -182,12 +214,26 @@ function AppShell() {
             {settings.appName}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+        <div className="flex items-center gap-2 text-[11px] text-stone-500">
           {storageMode === 'firebase' ? (
             <Cloud size={14} style={{ color: 'var(--positive)' }} />
           ) : (
             <HardDrive size={14} />
           )}
+          <button
+            type="button"
+            onClick={() => setNotificationsOpen(true)}
+            aria-label="Notifications"
+            className="relative w-8 h-8 rounded-lg flex items-center justify-center text-stone-700 hover:bg-stone-200/60 bg-transparent border-0 cursor-pointer"
+          >
+            <Bell size={17} strokeWidth={1.85} />
+            {unreadNotificationsCount > 0 && (
+              <span
+                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
+                style={{ background: '#991B1B' }}
+              />
+            )}
+          </button>
         </div>
       </header>
 
@@ -250,7 +296,10 @@ function AppShell() {
               )}
 
               {activeTab === 'settings' && (
-                <SettingsView onOpenBudget={() => setBudgetSheetOpen(true)} />
+                <SettingsView
+                  onOpenBudget={() => setBudgetSheetOpen(true)}
+                  onRequestLogout={() => setConfirmLogoutOpen(true)}
+                />
               )}
             </>
           )}
@@ -307,6 +356,21 @@ function AppShell() {
       <PeriodBudgetSheet
         open={budgetSheetOpen}
         onClose={() => setBudgetSheetOpen(false)}
+      />
+
+      <NotificationsSheet
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmLogoutOpen}
+        title="Se déconnecter ?"
+        description="Vos données restent sauvegardées en ligne sur votre compte Firebase. Vous pourrez vous reconnecter à tout moment depuis n'importe quel appareil."
+        confirmLabel="Se déconnecter"
+        onConfirm={handleConfirmLogout}
+        onCancel={() => setConfirmLogoutOpen(false)}
+        loading={actionBusy}
       />
 
       <ConfirmDialog

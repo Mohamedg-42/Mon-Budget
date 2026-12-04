@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Bell,
   ChevronRight,
   Cloud,
   Download,
@@ -13,13 +14,18 @@ import { useBudget } from '../context/BudgetContext';
 import { CURRENCIES, DEFAULT_CATEGORIES } from '../constants/categories';
 import { formatMoney } from '../utils/calculations';
 import { buildExpensesCSV, downloadFile, parseBackupJSON } from '../utils/export';
+import {
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+} from '../services/notifications';
 import type { CurrencyCode } from '../types/budget';
 
 interface SettingsViewProps {
   onOpenBudget: () => void;
+  onRequestLogout: () => void;
 }
 
-export function SettingsView({ onOpenBudget }: SettingsViewProps) {
+export function SettingsView({ onOpenBudget, onRequestLogout }: SettingsViewProps) {
   const {
     storageMode,
     user,
@@ -31,14 +37,42 @@ export function SettingsView({ onOpenBudget }: SettingsViewProps) {
     removeCustomCategory,
     exportSnapshot,
     importSnapshot,
-    logout,
+    pushNotification,
     showToast,
   } = useBudget();
 
   const [appName, setAppName] = useState(settings.appName);
   const [newCategory, setNewCategory] = useState('');
   const [catError, setCatError] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState(() =>
+    getBrowserNotificationPermission()
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleToggleNotifications = async () => {
+    if (settings.notificationsEnabled) {
+      await updateSettings({ notificationsEnabled: false });
+      showToast('Notifications système désactivées');
+      return;
+    }
+
+    const perm = await requestBrowserNotificationPermission();
+    setNotifPermission(perm);
+
+    if (perm === 'granted') {
+      await updateSettings({ notificationsEnabled: true });
+      pushNotification(
+        'Notifications activées',
+        'Vous recevrez les alertes de budget et de dépenses en temps réel.',
+        'success'
+      );
+      showToast('Notifications en temps réel activées');
+    } else if (perm === 'unsupported') {
+      showToast('Votre navigateur ne prend pas en charge les notifications système');
+    } else {
+      showToast('Autorisation refusée dans les réglages du navigateur');
+    }
+  };
 
   const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,7 +169,7 @@ export function SettingsView({ onOpenBudget }: SettingsViewProps) {
         {storageMode === 'firebase' && user && (
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={onRequestLogout}
             className="btn-secondary shrink-0"
             style={{ height: 34, padding: '0 10px', fontSize: 12 }}
           >
@@ -143,6 +177,40 @@ export function SettingsView({ onOpenBudget }: SettingsViewProps) {
             Déconnexion
           </button>
         )}
+      </div>
+
+      {/* Notifications en temps réel */}
+      <div className="space-y-2">
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 px-1">
+          Notifications en temps réel
+        </h2>
+        <div className="surface-card p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-[10px] bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
+              <Bell size={16} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-stone-900">
+                Alertes budget &amp; opérations
+              </div>
+              <div className="text-xs text-stone-500">
+                {notifPermission === 'denied'
+                  ? 'Bloquées par le navigateur — autorisez-les dans les paramètres du site.'
+                  : settings.notificationsEnabled
+                  ? 'Actives : seuil 80 %, dépassement de budget et objectif épargne.'
+                  : 'Recevez des alertes instantanées sur votre téléphone ou navigateur.'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleToggleNotifications()}
+            className={settings.notificationsEnabled ? 'btn-primary shrink-0' : 'btn-secondary shrink-0'}
+            style={{ height: 34, padding: '0 12px', fontSize: 12 }}
+          >
+            {settings.notificationsEnabled ? 'Activées' : 'Activer'}
+          </button>
+        </div>
       </div>
 
       {/* Général */}
@@ -348,7 +416,7 @@ export function SettingsView({ onOpenBudget }: SettingsViewProps) {
           {storageMode === 'firebase' && user && (
             <button
               type="button"
-              onClick={() => void logout()}
+              onClick={onRequestLogout}
               className="w-full px-4 py-3.5 flex items-center justify-between bg-transparent hover:bg-red-50/50 border-0 cursor-pointer text-left"
             >
               <div>
