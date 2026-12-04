@@ -2,6 +2,29 @@ import React, { useState } from 'react';
 import { Wallet, Lock, Mail } from 'lucide-react';
 import { useBudget } from '../context/BudgetContext';
 
+function formatAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : '';
+  if (msg.includes('auth/invalid-credential') || msg.includes('auth/user-not-found') || msg.includes('auth/wrong-password')) {
+    return "Email ou mot de passe incorrect. Si c'est votre première connexion, cliquez sur « Pas encore de compte ? Créer un accès » ci-dessous.";
+  }
+  if (msg.includes('auth/email-already-in-use')) {
+    return 'Un compte existe déjà avec cette adresse email. Cliquez sur « Se connecter ».';
+  }
+  if (msg.includes('auth/weak-password')) {
+    return 'Le mot de passe doit contenir au moins 6 caractères.';
+  }
+  if (msg.includes('auth/invalid-email')) {
+    return 'Adresse email invalide.';
+  }
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'Fenêtre de connexion Google fermée avant la fin.';
+  }
+  if (msg.includes('auth/operation-not-allowed')) {
+    return "Cette méthode de connexion n'est pas encore activée dans votre console Firebase.";
+  }
+  return msg ? msg.replace('Firebase: ', '') : 'Impossible de vous connecter. Vérifiez vos identifiants.';
+}
+
 export function AuthScreen() {
   const { signInWithGoogle, signInWithEmail, signUpWithEmail } = useBudget();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
@@ -25,11 +48,7 @@ export function AuthScreen() {
         await signUpWithEmail(email.trim(), password);
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message.replace('Firebase: ', '')
-          : 'Impossible de vous connecter. Vérifiez vos identifiants.'
-      );
+      setError(formatAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -41,11 +60,7 @@ export function AuthScreen() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message.replace('Firebase: ', '')
-          : 'Connexion Google interrompue.'
-      );
+      setError(formatAuthError(err));
     } finally {
       setLoading(false);
     }

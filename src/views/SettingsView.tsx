@@ -6,7 +6,6 @@ import {
   HardDrive,
   LogOut,
   Plus,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -18,10 +17,9 @@ import type { CurrencyCode } from '../types/budget';
 
 interface SettingsViewProps {
   onOpenBudget: () => void;
-  onRequestReset: () => void;
 }
 
-export function SettingsView({ onOpenBudget, onRequestReset }: SettingsViewProps) {
+export function SettingsView({ onOpenBudget }: SettingsViewProps) {
   const {
     storageMode,
     user,
@@ -347,21 +345,23 @@ export function SettingsView({ onOpenBudget, onRequestReset }: SettingsViewProps
             className="hidden"
           />
 
-          <button
-            type="button"
-            onClick={onRequestReset}
-            className="w-full px-4 py-3.5 flex items-center justify-between bg-transparent hover:bg-red-50/50 border-0 cursor-pointer text-left"
-          >
-            <div>
-              <div className="text-sm font-medium" style={{ color: 'var(--negative)' }}>
-                Réinitialiser toutes les données
+          {storageMode === 'firebase' && user && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="w-full px-4 py-3.5 flex items-center justify-between bg-transparent hover:bg-red-50/50 border-0 cursor-pointer text-left"
+            >
+              <div>
+                <div className="text-sm font-medium" style={{ color: 'var(--negative)' }}>
+                  Se déconnecter
+                </div>
+                <div className="text-xs text-stone-500">
+                  Vos données restent sauvegardées en ligne sur votre compte
+                </div>
               </div>
-              <div className="text-xs text-stone-500">
-                Efface définitivement les dépenses, l&apos;épargne et les périodes
-              </div>
-            </div>
-            <Trash2 size={16} style={{ color: 'var(--negative)' }} className="shrink-0" />
-          </button>
+              <LogOut size={16} style={{ color: 'var(--negative)' }} className="shrink-0" />
+            </button>
+          )}
         </div>
       </div>
     </div>

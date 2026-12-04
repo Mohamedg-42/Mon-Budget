@@ -37,7 +37,6 @@ function AppShell() {
     toast,
     deleteExpense,
     deleteSavingsMovement,
-    resetAllData,
   } = useBudget();
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
@@ -53,7 +52,6 @@ function AppShell() {
   // Confirmations de suppression
   const [deletingExpense, setDeletingExpense] = useState<Expense | null>(null);
   const [deletingMovement, setDeletingMovement] = useState<SavingsMovement | null>(null);
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
   useEffect(() => {
@@ -100,17 +98,6 @@ function AppShell() {
     try {
       await deleteSavingsMovement(deletingMovement.id);
       setDeletingMovement(null);
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleConfirmReset = async () => {
-    setActionBusy(true);
-    try {
-      await resetAllData();
-      setConfirmResetOpen(false);
-      setActiveTab('dashboard');
     } finally {
       setActionBusy(false);
     }
@@ -263,10 +250,7 @@ function AppShell() {
               )}
 
               {activeTab === 'settings' && (
-                <SettingsView
-                  onOpenBudget={() => setBudgetSheetOpen(true)}
-                  onRequestReset={() => setConfirmResetOpen(true)}
-                />
+                <SettingsView onOpenBudget={() => setBudgetSheetOpen(true)} />
               )}
             </>
           )}
@@ -347,16 +331,6 @@ function AppShell() {
         description="Cette opération mettra immédiatement à jour votre épargne actuelle et votre solde disponible."
         onConfirm={handleConfirmDeleteMovement}
         onCancel={() => setDeletingMovement(null)}
-        loading={actionBusy}
-      />
-
-      <ConfirmDialog
-        open={confirmResetOpen}
-        title="Réinitialiser toutes les données ?"
-        description="Cette action supprimera définitivement toutes vos dépenses, vos mouvements d'épargne, vos périodes et vos catégories personnalisées. Pensez à exporter une sauvegarde JSON avant de continuer."
-        confirmLabel="Tout réinitialiser"
-        onConfirm={handleConfirmReset}
-        onCancel={() => setConfirmResetOpen(false)}
         loading={actionBusy}
       />
 
