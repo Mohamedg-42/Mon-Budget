@@ -1,0 +1,421 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { auth, googleProvider, isFirebaseConfigured } from '../services/firebase';
+import { budgetRepository, createDefaultState } from '../services/repository';
+import { DEFAULT_CATEGORIES } from '../constants/categories';
+import { computePeriodSummary } from '../utils/calculations';
+import type {
+  AppDataSnapshot,
+  AppSettings,
+  BudgetPeriod,
+  Expense,
+  PeriodSummary,
+  SavingsMovement,
+  SavingsMovementType,
+  StorageMode,
+} from '../types/budget';
+
+interface BudgetContextValue {
+  storageMode: StorageMode;
+  user: User | null;
+  authLoading: boolean;
+  dataLoading: boolean;
+  syncError: string | null;
+  settings: AppSettings;
+  periods: BudgetPeriod[];
+  activePeriod: BudgetPeriod;
+  allCategories: string[];
+  periodExpenses: Expense[];
+  periodSavings: SavingsMovement[];
+  summary: PeriodSummary;
+  toast: string | null;
+  showToast: (msg: string) => void;
+  // Auth
+  signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  // CRUD
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  selectPeriod: (periodId: string) => Promise<void>;
+  savePeriod: (period: BudgetPeriod) => Promise<void>;
+  addExpense: (input: Omit<Expense, 'id' | 'periodId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateExpense: (expense: Expense) => Promise<void>;
+  deleteExpense: (id: string) => Promise<void>;
+  addSavingsMovement: (input: {
+    type: SavingsMovementType;
+    amount: number;
+    date: string;
+    description: string;
+  }) => Promise<void>;
+  deleteSavingsMovement: (id: string) => Promise<void>;
+  addCustomCategory: (name: string) => Promise<void>;
+  removeCustomCategory: (name: string) => Promise<void>;
+  exportSnapshot: () => AppDataSnapshot;
+  importSnapshot: (snapshot: AppDataSnapshot) => Promise<void>;
+  resetAllData: () => Promise<void>;
+}
+
+const BudgetContext = createContext<BudgetContextValue | null>(null);
+
+function generateId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function BudgetProvider({ children }: { children: React.ReactNode }) {
+  const defaults = useMemo(() => createDefaultState(), []);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [dataLoading, setDataLoading] = useState<boolean>(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const [settings, setSettings] = useState<AppSettings>(defaults.settings);
+  const [periods, setPeriods] = useState<BudgetPeriod[]>(defaults.periods);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [savingsMovements, setSavingsMovements] = useState<SavingsMovement[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const storageMode: StorageMode = isFirebaseConfigured ? 'firebase' : 'local';
+  const uid = isFirebaseConfigured ? user?.uid ?? null : null;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 2800);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Observe Firebase Auth when configured
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthLoading(false);
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  // Load and subscribe data
+  useEffect(() => {
+    if (isFirebaseConfigured && authLoading) return;
+    if (isFirebaseConfigured && !user) {
+      setDataLoading(false);
+      return;
+    }
+
+    let unsubCloud: (() => void) | null = null;
+    let cancelled = false;
+
+    async function init() {
+      setDataLoading(true);
+      setSyncError(null);
+      try {
+        const loaded = await budgetRepository.loadAll(uid);
+        if (cancelled) return;
+        setSettings(loaded.settings);
+        setPeriods(loaded.periods);
+        setExpenses(loaded.expenses);
+        setSavingsMovements(loaded.savingsMovements);
+
+        if (uid) {
+          unsubCloud = budgetRepository.subscribeCloud(uid, {
+            onSettings: (s) => setSettings(s),
+            onPeriods: (p) => {
+              if (p.length > 0) setPeriods(p);
+            },
+            onExpenses: (e) => setExpenses(e),
+            onSavings: (m) => setSavingsMovements(m),
+            onError: (err) => setSyncError(err.message),
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSyncError(err instanceof Error ? err.message : 'Erreur de chargement des données.');
+        }
+      } finally {
+        if (!cancelled) setDataLoading(false);
+      }
+    }
+
+    void init();
+    return () => {
+      cancelled = true;
+      if (unsubCloud) unsubCloud();
+    };
+  }, [authLoading, uid, user]);
+
+  const activePeriod = useMemo(() => {
+    const found = periods.find((p) => p.id === settings.activePeriodId);
+    return found ?? periods[0] ?? defaults.periods[0];
+  }, [defaults.periods, periods, settings.activePeriodId]);
+
+  const allCategories = useMemo(() => {
+    const merged = [...DEFAULT_CATEGORIES, ...settings.customCategories];
+    return Array.from(new Set(merged));
+  }, [settings.customCategories]);
+
+  const periodExpenses = useMemo(
+    () => expenses.filter((e) => e.periodId === activePeriod.id),
+    [activePeriod.id, expenses]
+  );
+
+  const periodSavings = useMemo(
+    () => savingsMovements.filter((m) => m.periodId === activePeriod.id),
+    [activePeriod.id, savingsMovements]
+  );
+
+  const summary = useMemo(
+    () =>
+      computePeriodSummary(
+        activePeriod.budgetTotal,
+        activePeriod.savingsGoal,
+        periodExpenses,
+        periodSavings
+      ),
+    [activePeriod.budgetTotal, activePeriod.savingsGoal, periodExpenses, periodSavings]
+  );
+
+  // Auth actions
+  const signInWithGoogle = useCallback(async () => {
+    if (!auth || !googleProvider) return;
+    await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    if (!auth) return;
+    await signInWithEmailAndPassword(auth, email, password);
+  }, []);
+
+  const signUpWithEmail = useCallback(async (email: string, password: string) => {
+    if (!auth) return;
+    await createUserWithEmailAndPassword(auth, email, password);
+  }, []);
+
+  const logout = useCallback(async () => {
+    if (!auth) return;
+    await signOut(auth);
+  }, []);
+
+  // Data mutations
+  const updateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const next: AppSettings = {
+        ...settings,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      setSettings(next);
+      await budgetRepository.saveSettings(uid, next);
+    },
+    [settings, uid]
+  );
+
+  const selectPeriod = useCallback(
+    async (periodId: string) => {
+      await updateSettings({ activePeriodId: periodId });
+    },
+    [updateSettings]
+  );
+
+  const savePeriod = useCallback(
+    async (period: BudgetPeriod) => {
+      const updated: BudgetPeriod = { ...period, updatedAt: new Date().toISOString() };
+      setPeriods((prev) => {
+        const exists = prev.some((p) => p.id === updated.id);
+        return exists ? prev.map((p) => (p.id === updated.id ? updated : p)) : [...prev, updated];
+      });
+      await budgetRepository.savePeriod(uid, updated);
+    },
+    [uid]
+  );
+
+  const addExpense = useCallback(
+    async (input: Omit<Expense, 'id' | 'periodId' | 'createdAt' | 'updatedAt'>) => {
+      const nowISO = new Date().toISOString();
+      const newExpense: Expense = {
+        ...input,
+        id: generateId('exp'),
+        periodId: activePeriod.id,
+        createdAt: nowISO,
+        updatedAt: nowISO,
+      };
+      setExpenses((prev) => [newExpense, ...prev]);
+      await budgetRepository.saveExpense(uid, newExpense);
+      showToast('Dépense enregistrée');
+    },
+    [activePeriod.id, showToast, uid]
+  );
+
+  const updateExpense = useCallback(
+    async (expense: Expense) => {
+      const updated: Expense = { ...expense, updatedAt: new Date().toISOString() };
+      setExpenses((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+      await budgetRepository.saveExpense(uid, updated);
+      showToast('Dépense mise à jour');
+    },
+    [showToast, uid]
+  );
+
+  const deleteExpense = useCallback(
+    async (id: string) => {
+      setExpenses((prev) => prev.filter((e) => e.id !== id));
+      await budgetRepository.deleteExpense(uid, id);
+      showToast('Dépense supprimée');
+    },
+    [showToast, uid]
+  );
+
+  const addSavingsMovement = useCallback(
+    async (input: {
+      type: SavingsMovementType;
+      amount: number;
+      date: string;
+      description: string;
+    }) => {
+      if (input.type === 'withdraw' && input.amount > summary.currentSavings) {
+        throw new Error("Le retrait ne peut pas dépasser votre épargne actuelle.");
+      }
+      const movement: SavingsMovement = {
+        id: generateId('sav'),
+        periodId: activePeriod.id,
+        type: input.type,
+        amount: input.amount,
+        date: input.date,
+        description: input.description,
+        createdAt: new Date().toISOString(),
+      };
+      setSavingsMovements((prev) => [movement, ...prev]);
+      await budgetRepository.saveSavingsMovement(uid, movement);
+      showToast(
+        input.type === 'deposit'
+          ? "Versement ajouté à l'épargne"
+          : 'Retrait effectué · Solde disponible actualisé'
+      );
+    },
+    [activePeriod.id, showToast, summary.currentSavings, uid]
+  );
+
+  const deleteSavingsMovement = useCallback(
+    async (id: string) => {
+      setSavingsMovements((prev) => prev.filter((m) => m.id !== id));
+      await budgetRepository.deleteSavingsMovement(uid, id);
+      showToast('Mouvement supprimé');
+    },
+    [showToast, uid]
+  );
+
+  const addCustomCategory = useCallback(
+    async (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      if (allCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+        throw new Error('Cette catégorie existe déjà.');
+      }
+      await updateSettings({
+        customCategories: [...settings.customCategories, trimmed],
+      });
+      showToast(`Catégorie « ${trimmed} » ajoutée`);
+    },
+    [allCategories, settings.customCategories, showToast, updateSettings]
+  );
+
+  const removeCustomCategory = useCallback(
+    async (name: string) => {
+      await updateSettings({
+        customCategories: settings.customCategories.filter((c) => c !== name),
+      });
+      showToast(`Catégorie « ${name} » supprimée`);
+    },
+    [settings.customCategories, showToast, updateSettings]
+  );
+
+  const exportSnapshot = useCallback((): AppDataSnapshot => {
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings,
+      periods,
+      expenses,
+      savingsMovements,
+    };
+  }, [expenses, periods, savingsMovements, settings]);
+
+  const importSnapshot = useCallback(
+    async (snapshot: AppDataSnapshot) => {
+      await budgetRepository.importSnapshot(uid, snapshot);
+      setSettings(snapshot.settings);
+      setPeriods(snapshot.periods);
+      setExpenses(snapshot.expenses);
+      setSavingsMovements(snapshot.savingsMovements);
+      showToast('Sauvegarde restaurée avec succès');
+    },
+    [showToast, uid]
+  );
+
+  const resetAllData = useCallback(async () => {
+    const fresh = await budgetRepository.resetAll(uid);
+    setSettings(fresh.settings);
+    setPeriods(fresh.periods);
+    setExpenses([]);
+    setSavingsMovements([]);
+    showToast('Toutes les données ont été réinitialisées');
+  }, [showToast, uid]);
+
+  const value: BudgetContextValue = {
+    storageMode,
+    user,
+    authLoading,
+    dataLoading,
+    syncError,
+    settings,
+    periods,
+    activePeriod,
+    allCategories,
+    periodExpenses,
+    periodSavings,
+    summary,
+    toast,
+    showToast,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    logout,
+    updateSettings,
+    selectPeriod,
+    savePeriod,
+    addExpense,
+    updateExpense,
+    deleteExpense,
+    addSavingsMovement,
+    deleteSavingsMovement,
+    addCustomCategory,
+    removeCustomCategory,
+    exportSnapshot,
+    importSnapshot,
+    resetAllData,
+  };
+
+  return <BudgetContext.Provider value={value}>{children}</BudgetContext.Provider>;
+}
+
+export function useBudget() {
+  const ctx = useContext(BudgetContext);
+  if (!ctx) throw new Error('useBudget must be used inside BudgetProvider');
+  return ctx;
+}
