@@ -186,6 +186,20 @@ export const budgetRepository = {
     await localDb.saveSavingsMovement(movement);
   },
 
+  async savePushToken(uid: string, token: string): Promise<void> {
+    if (!db) return;
+    const tokenId = token.slice(0, 32);
+    await setDoc(
+      doc(userDocRef(uid), 'devices', tokenId),
+      {
+        token,
+        updatedAt: new Date().toISOString(),
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+      },
+      { merge: true }
+    );
+  },
+
   async deleteSavingsMovement(uid: string | null, id: string): Promise<void> {
     if (uid && db) {
       await deleteDoc(doc(userDocRef(uid), 'savings', id));

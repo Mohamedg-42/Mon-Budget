@@ -16,8 +16,12 @@ import { formatMoney } from '../utils/calculations';
 import { buildExpensesCSV, downloadFile, parseBackupJSON } from '../utils/export';
 import {
   getBrowserNotificationPermission,
+  isVapidConfigured,
+  registerBackgroundPushToken,
+  registerNotificationServiceWorker,
   requestBrowserNotificationPermission,
 } from '../services/notifications';
+import { budgetRepository } from '../services/repository';
 import type { CurrencyCode } from '../types/budget';
 
 interface SettingsViewProps {
@@ -60,7 +64,14 @@ export function SettingsView({ onOpenBudget, onRequestLogout }: SettingsViewProp
     setNotifPermission(perm);
 
     if (perm === 'granted') {
+      await registerNotificationServiceWorker();
       await updateSettings({ notificationsEnabled: true });
+      if (user) {
+        const pushToken = await registerBackgroundPushToken();
+        if (pushToken) {
+          await budgetRepository.savePushToken(user.uid, pushToken);
+        }
+      }
       pushNotification(
         'Notifications activées',
         'Vous recevrez les alertes de budget et de dépenses en temps réel.',
@@ -197,7 +208,9 @@ export function SettingsView({ onOpenBudget, onRequestLogout }: SettingsViewProp
                 {notifPermission === 'denied'
                   ? 'Bloquées par le navigateur — autorisez-les dans les paramètres du site.'
                   : settings.notificationsEnabled
-                  ? 'Actives : seuil 80 %, dépassement de budget et objectif épargne.'
+                  ? isVapidConfigured()
+                    ? 'Actives (y compris en arrière-plan via Firebase Push).'
+                    : 'Actives en temps réel. Ajoutez VITE_FIREBASE_VAPID_KEY pour les push app fermée.'
                   : 'Recevez des alertes instantanées sur votre téléphone ou navigateur.'}
               </div>
             </div>

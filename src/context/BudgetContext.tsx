@@ -9,7 +9,11 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '../services/firebase';
 import { budgetRepository, createDefaultState } from '../services/repository';
-import { sendBrowserNotification } from '../services/notifications';
+import {
+  registerBackgroundPushToken,
+  registerNotificationServiceWorker,
+  sendBrowserNotification,
+} from '../services/notifications';
 import { DEFAULT_CATEGORIES } from '../constants/categories';
 import { computePeriodSummary, formatMoney } from '../utils/calculations';
 import type {
@@ -137,6 +141,20 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const t = window.setTimeout(() => setToast(null), 2800);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  // Enregistre le Service Worker & le token Push FCM en arrière-plan si activé
+  useEffect(() => {
+    if (!settings.notificationsEnabled) return;
+    void (async () => {
+      await registerNotificationServiceWorker();
+      if (uid) {
+        const token = await registerBackgroundPushToken();
+        if (token) {
+          await budgetRepository.savePushToken(uid, token);
+        }
+      }
+    })();
+  }, [settings.notificationsEnabled, uid]);
 
   // Observe Firebase Auth when configured
   useEffect(() => {
