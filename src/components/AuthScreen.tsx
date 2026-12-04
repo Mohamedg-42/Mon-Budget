@@ -32,12 +32,14 @@ function formatAuthError(err: unknown): string {
 }
 
 export function AuthScreen() {
-  const { signInWithGoogle, signInWithEmail, signUpWithEmail } = useBudget();
+  const { authError, signInWithGoogle, signInWithEmail, signUpWithEmail } = useBudget();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const displayedError = error ?? (authError ? formatAuthError(new Error(authError)) : null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,7 +163,7 @@ export function AuthScreen() {
               </div>
             </div>
 
-            {error && (
+            {displayedError && (
               <div
                 className="p-2.5 rounded-lg text-xs border"
                 style={{
@@ -170,7 +172,7 @@ export function AuthScreen() {
                   color: 'var(--negative)',
                 }}
               >
-                {error}
+                {displayedError}
               </div>
             )}
 

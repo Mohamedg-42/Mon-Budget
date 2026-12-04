@@ -35,6 +35,7 @@ interface BudgetContextValue {
   storageMode: StorageMode;
   user: User | null;
   authLoading: boolean;
+  authError: string | null;
   dataLoading: boolean;
   syncError: string | null;
   settings: AppSettings;
@@ -90,6 +91,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const defaults = useMemo(() => createDefaultState(), []);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [dataLoading, setDataLoading] = useState<boolean>(true);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -164,9 +166,12 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setAuthLoading(false);
       return;
     }
-    void getRedirectResult(auth).catch(() => {});
+    void getRedirectResult(auth).catch((err) => {
+      setAuthError(err instanceof Error ? err.message : 'Erreur lors du retour de connexion.');
+    });
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      if (firebaseUser) setAuthError(null);
       setAuthLoading(false);
     });
     return () => unsub();
@@ -255,16 +260,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   // Auth actions
   const signInWithGoogle = useCallback(async () => {
     if (!auth || !googleProvider) return;
-    const isStandalonePWA =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(display-mode: standalone)').matches ||
-        Boolean((window.navigator as { standalone?: boolean }).standalone));
-
-    if (isStandalonePWA) {
-      await signInWithRedirect(auth, googleProvider);
-      return;
-    }
-
+    setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -542,6 +538,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     storageMode,
     user,
     authLoading,
+    authError,
     dataLoading,
     syncError,
     settings,
